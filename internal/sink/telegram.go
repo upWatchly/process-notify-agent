@@ -1,12 +1,12 @@
 package sink
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
 	"net/url"
 	"process-notify-agent/internal/watcher"
-	"regexp"
 	"strings"
 	"time"
 
@@ -14,15 +14,13 @@ import (
 )
 
 var emoji = map[string]string{
-	"start":                   "🟢",
-	"restart":                 "🔄",
-	"die":                     "❌",
-	"oom-killed":              "💀",
-	"completed":               "✅",
-	"health_status:unhealthy": "⚠️",
+	"start":                    "🟢",
+	"restart":                  "🔄",
+	"die":                      "❌",
+	"oom-killed":               "💀",
+	"completed":                "✅",
+	"health_status: unhealthy": "⚠️",
 }
-
-var mdEsc = regexp.MustCompile(`([_\*\[\]()~` + "`" + `])`)
 
 func escHTML(s string) string {
 	return html.EscapeString(s)
@@ -58,7 +56,7 @@ func (t *TelegramSink) Send(ev watcher.Event) {
 			"<b>Time:</b> %s",
 		escHTML(ev.Host),
 		escHTML(ev.Image),
-		strings.ReplaceAll(strings.Title(ev.Action), "_", " "),
+		escHTML(strings.ReplaceAll(ev.Action, "_", " ")),
 		ev.OccurredAt.Format("2006-01-02 15:04:05"),
 	)
 	tags := strings.Join([]string{
@@ -67,7 +65,7 @@ func (t *TelegramSink) Send(ev watcher.Event) {
 		tag("ctr", ev.Service),
 	}, "\n")
 
-	text := fmt.Sprintf("%s\n\n%s\n\n%s", header, body, tags)
+	text := fmt.Sprintf("%s\n\n%s\n\n%s", header, body, escHTML(tags))
 
 	data := url.Values{
 		"chat_id":    {t.chat},
@@ -77,8 +75,15 @@ func (t *TelegramSink) Send(ev watcher.Event) {
 	api := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", t.token)
 	resp, err := t.cli.PostForm(api, data)
 	if err != nil {
-		log.Error(err)
+		// The request URL in err contains the bot token.
+		log.Error("Telegram request failed")
 		return
 	}
-	_ = resp.Body.Close()
+	defer resp.Body.Close()
+	var result struct {
+		OK bool `json:"ok"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&result) != nil || !result.OK {
+		log.Errorf("Telegram did not confirm delivery (HTTP %d)", resp.StatusCode)
+	}
 }

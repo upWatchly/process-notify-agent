@@ -1,88 +1,78 @@
 # Process Notify Agent
 
-Lightweight Go service that listens for container and service events and sends them to Telegram.
+Get a Telegram message when a Docker container starts, exits, restarts or changes health status. The agent runs on your host and sends events directly to your bot. You don't need an Upwatchly account.
 
-* Watches Docker containers, systemd units, and (optionally) Supervisor / PM2
-* Ships as a single static binary **or** a 10 MB distroless image
-* Tags each message for easy filtering (`#host_…`, `#img_…`, `#ctr_…`)
-* Works on Linux (amd64 / arm64) **and** macOS (`DOCKER_HOST=unix:///path/to/docker.sock`)
+A container that exits with code 0 shows up as `completed`. For example, a nightly backup might send this message:
 
----
+```text
+✅ nightly-backup
+Host: db-01
+Image: postgres:17
+Status: completed
+Time: 2026-12-20 02:14:03
 
-## Quick start — Docker Compose
+#host_db_01 #img_postgres #ctr_nightly_backup
+```
 
-    version: "3.9"
+Search for a tag in Telegram to see a container's history across runs.
 
-    services:
-      notify-agent:
-        image: ghcr.io/you/notify-agent:0.3.0
-        restart: unless-stopped
+## Run on the Docker host
 
-        environment:
-          - BOT_TOKEN=123456:ABCDEF…
-          - CHAT_ID=-100987654321          # channel or user ID
-          - SOURCES=docker,systemd         # watchers: docker, systemd, supervisor, pm2
-          - FILTER=start,die,restart,oom,health_status
-          - DOCKER_HOST=unix:///docker.sock   # change if your socket lives elsewhere
+You'll need Go 1.24 or later, access to a running Docker daemon and a Telegram bot. Create a bot with [BotFather](https://t.me/BotFather), start a chat with it or add it to a group, then send a message. You can find the chat ID in `message.chat.id` in [getUpdates](https://core.telegram.org/bots/api#getupdates) if the bot uses polling and has no webhook.
 
-        volumes:
-          - /var/run/docker.sock:/docker.sock:ro
-          - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro   # systemd events
+```sh
+git clone https://github.com/upWatchly/process-notify-agent.git
+cd process-notify-agent
+go build -o notify-agent ./cmd/agent
+```
 
-Bring it up:
+Set `BOT_TOKEN` and `CHAT_ID` in the agent's environment through your secret manager or shell. Keep the token out of shell history and version control. Then run:
 
-    docker compose up -d
+```sh
+./notify-agent
+```
 
-Kill a test container and watch formatted messages appear in Telegram.
+In another terminal, run `docker run --rm alpine:3 true`. Look for a start message followed by a completion message. Only events that occur while the agent is connected are forwarded.
 
----
+## Run in Docker on Linux
 
-## Running the binary
+From the repository directory, with the same environment variables set:
 
-    wget https://github.com/you/notify-agent/releases/download/v0.3.0/notify-agent_0.3.0_linux_amd64
-    chmod +x notify-agent
-    export BOT_TOKEN=… CHAT_ID=…
-    ./notify-agent --sources=docker --filter=start,die,restart
+```sh
+docker build -t process-notify-agent .
+docker run -d --name process-notify-agent --restart unless-stopped \
+  --hostname "$(hostname)" \
+  --group-add "$(stat -c '%g' /var/run/docker.sock)" \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  -e BOT_TOKEN -e CHAT_ID process-notify-agent
+```
 
-A systemd unit example is in `packaging/notify-agent.service`.
-
----
+The image runs as a non-root user. The additional group grants access to the socket. **Docker socket access can give a process control of the host**, even with a read-only mount. Use a trusted Docker host. For a restricted setup, expose only the API endpoints needed for event streaming and version negotiation through a socket proxy.
 
 ## Configuration
 
-| Variable / Flag                 | Default                | Description                               |
-|---------------------------------|------------------------|-------------------------------------------|
-| `BOT_TOKEN`                     | —                      | Telegram bot token                        |
-| `CHAT_ID`                       | —                      | Chat / channel ID (negative for channels) |
-| `SOURCES`                       | `docker`               | `docker`, `systemd`, `supervisor`, `pm2`  |
-| `FILTER`                        | `start,die,restart`    | Comma-separated list of events            |
-| `DOCKER_HOST` / `--docker-sock` | `/var/run/docker.sock` | Path or TCP URI to the Docker socket      |
+| Setting | Purpose |
+| --- | --- |
+| `BOT_TOKEN` | Required Telegram bot token. |
+| `CHAT_ID` | Required destination chat or channel ID. The bot must be able to post there. |
+| `DOCKER_HOST` | Optional Docker endpoint. Defaults to the local Docker socket on Linux. |
+| `--filter` | Comma-separated Docker events. Defaults to `start,die,restart,health_status`. |
+| `--sources` | Defaults to `docker`, the only source available today. |
 
----
+To receive just exits and restarts, run `./notify-agent --filter=die,restart`. Successful exits are included. The agent logs delivery failures and does not retry missed messages. If the Docker event stream disconnects, the agent exits so a service manager can restart it.
 
-## Build from source
+## Roadmap
 
-    git clone https://github.com/you/notify-agent.git
-    cd notify-agent
-    CGO_ENABLED=0 go build -ldflags "-s -w" -o notify-agent ./cmd/agent
+We plan to add three event sources:
 
-Build the image:
+- **systemd** on Linux for changes in unit state and failed services via D-Bus.
+- **Supervisor** for process exits and failed starts via its event listener protocol.
+- **PM2** for Node.js process restarts and exits via the PM2 event bus.
 
-    docker build -t notify-agent:dev .
+These integrations are still in the planning stage. There are no release dates yet.
 
----
+## Development
 
-## Contributing
+Run `go test ./...` and `go vet ./...`. To include the Docker integration test, pull `alpine:3` first and run `NOTIFY_TEST_ALPINE=alpine:3 go test -count=1 ./...` on a test host. The test starts a temporary container and removes it on exit.
 
-1. Fork the repo
-2. Create a branch, run `go fmt ./...`
-3. Ensure `go test ./...` is green
-4. Open a PR
-
-Real-world feedback is welcome — open an issue with log snippets.
-
----
-
-## License
-
-MIT — see `LICENSE`.
+Built by [Upwatchly](https://upwatchly.com/) · [MIT license](LICENSE)

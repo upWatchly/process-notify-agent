@@ -9,15 +9,15 @@ RUN go mod download
 COPY . .
 
 RUN CGO_ENABLED=0 \
-    GOOS=linux GOARCH=amd64 \
+    GOOS=linux \
     go build -ldflags="-s -w" -o /notify-agent ./cmd/agent
 
 FROM gcr.io/distroless/static:nonroot
 
 LABEL org.opencontainers.image.title="Notify Agent" \
-      org.opencontainers.image.description="Forward Docker/systemd events to Telegram" \
-      org.opencontainers.image.url="https://github.com/you/notify-agent" \
-      org.opencontainers.image.version="${VERSION:-dev}"
+      org.opencontainers.image.description="Forward Docker container events to Telegram" \
+      org.opencontainers.image.url="https://github.com/upWatchly/process-notify-agent" \
+      org.opencontainers.image.source="https://github.com/upWatchly/process-notify-agent"
 
 COPY --from=build /notify-agent /notify-agent
 

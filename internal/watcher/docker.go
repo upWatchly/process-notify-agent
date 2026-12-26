@@ -2,6 +2,7 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"time"
@@ -30,14 +31,21 @@ func NewDockerWatcher(eventFilter string) (*DockerWatcher, error) {
 }
 
 func (w *DockerWatcher) Run(ctx context.Context, out chan<- Event) error {
+	defer w.cli.Close()
 	msgs, errs := w.cli.Events(ctx, events.ListOptions{Filters: w.flt})
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-errs:
+			if err == nil {
+				return errors.New("Docker event stream closed")
+			}
 			return err
-		case m := <-msgs:
+		case m, ok := <-msgs:
+			if !ok {
+				return errors.New("Docker event stream closed")
+			}
 			exit := parseExit(m)
 			img := m.Actor.Attributes["image"]
 			if img == "" {
@@ -50,7 +58,10 @@ func (w *DockerWatcher) Run(ctx context.Context, out chan<- Event) error {
 			if act == "die" && exit != nil && *exit == 0 {
 				act = "completed"
 			}
-			out <- Event{
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case out <- Event{
 				Source:     "docker",
 				Service:    m.Actor.Attributes["name"],
 				Action:     act,
@@ -58,6 +69,7 @@ func (w *DockerWatcher) Run(ctx context.Context, out chan<- Event) error {
 				ExitCode:   exit,
 				Host:       w.host,
 				OccurredAt: time.Unix(m.Time, 0),
+			}:
 			}
 		}
 	}

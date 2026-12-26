@@ -19,7 +19,7 @@ func main() {
 		sources   string
 		eventFilt string
 	)
-	flag.StringVar(&sources, "sources", "docker", "comma‑separated list: docker,systemd,supervisor,pm2")
+	flag.StringVar(&sources, "sources", "docker", "event source (docker)")
 	flag.StringVar(&eventFilt, "filter", "start,die,restart,health_status", "comma‑separated docker events to forward")
 	flag.Parse()
 
@@ -38,18 +38,15 @@ func main() {
 
 	events := make(chan watcher.Event, 100)
 
-	for _, s := range watcher.ParseList(sources) {
-		w, err := watcher.Factory(s, eventFilt)
-		if err != nil {
-			log.Warnf("ignore source %s: %v", s, err)
-			continue
-		}
-		go func(w watcher.Watcher) {
-			if err := w.Run(ctx, events); err != nil {
-				log.Errorf("watcher %T stopped: %v", w, err)
-			}
-		}(w)
+	w, err := watcher.Factory(sources, eventFilt)
+	if err != nil {
+		log.Fatal(err)
 	}
+	go func() {
+		if err := w.Run(ctx, events); err != nil && ctx.Err() == nil {
+			log.Fatalf("Docker watcher stopped: %v", err)
+		}
+	}()
 
 	ts := sink.NewTelegramSink(botToken, chatID)
 
